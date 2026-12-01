@@ -9,13 +9,23 @@ use std::{
 };
 
 use dashmap::DashMap;
+
+#[cfg(not(target_arch = "wasm32"))]
+use icechunk::new_local_filesystem_storage;
+use icechunk::storage::new_http_storage;
 use icechunk::{
+    Repository, RepositoryConfig, repository::VersionInfo, virtual_chunks::VirtualChunkContainer,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use icechunk::{
+    Storage,
     config::{S3Credentials, S3Options, S3StaticCredentials},
-    new_local_filesystem_storage, new_s3_object_store_storage,
-    storage::new_http_storage,
 };
 use ndarray::{ArrayD, IxDyn, Slice, SliceInfo, SliceInfoElem};
-use object_store::{Error, ObjectStore, http::HttpBuilder, local::LocalFileSystem};
+#[cfg(not(target_arch = "wasm32"))]
+use object_store::local::LocalFileSystem;
+use object_store::{Error, ObjectStore, http::HttpBuilder};
+
 use url::Url;
 use zarrs::{
     array::{
@@ -27,13 +37,6 @@ use zarrs::{
     },
     node::{Node, NodePath},
 };
-use zarrs_icechunk::{
-    AsyncIcechunkStore,
-    icechunk::{
-        self, Repository, RepositoryConfig, repository::VersionInfo,
-        virtual_chunks::VirtualChunkContainer,
-    },
-};
 use zarrs_object_store::AsyncObjectStore;
 
 use crate::{
@@ -43,6 +46,7 @@ use crate::{
         GeozarrMetadata, calculate_resolution_levels, get_proj, get_spatial_dims,
         get_spatial_dims_indices, native_cell_res, select_best_level, zarr_nodes,
     },
+    icechunk_store::AsyncIcechunkStore,
     query::{CoordValue, CoordValues, QuerySelection},
     store::ZarrStore,
     warp_grid::{TARGET_CRS, WarpGrid},
@@ -193,18 +197,46 @@ impl GeoZarrClient {
         self
     }
 
-    async fn build_s3_storage(
+    pub fn build_object_store(
+        url: &Url,
+        _prefix: Option<&'_ str>,
+    ) -> Result<Arc<dyn ObjectStore>, ZarrError> {
+        match url.scheme() {
+            #[cfg(not(target_arch = "wasm32"))]
+            "file" => {
+                let path = url
+                    .to_file_path()
+                    .map_err(|_| object_store::Error::Generic {
+                        store: "LocalFileSystem",
+                        source: "Invalid file URL path".into(),
+                    })
+                    .map_err(ZarrError::ObjectStoreError)?;
+                let store =
+                    LocalFileSystem::new_with_prefix(path).map_err(ZarrError::ObjectStoreError)?;
+                Ok(Arc::new(store))
+            }
+            "http" | "https" => {
+                let store = HttpBuilder::new()
+                    .with_url(url.as_str())
+                    .build()
+                    .map_err(ZarrError::ObjectStoreError)?;
+                Ok(Arc::new(store))
+            }
+            scheme => Err(ZarrError::ObjectStoreError(Error::Generic {
+                store: "ObjectStoreRegistry",
+                source: format!("Unsupported object store scheme: {scheme}").into(),
+            })),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn build_icechunk_s3_storage(
         &self,
         url: &Url,
         prefix: Option<&str>,
-    ) -> Result<
-        Arc<
-            dyn zarrs_icechunk::icechunk::Storage
-                + zarrs_plugin::MaybeSend
-                + zarrs_plugin::MaybeSync,
-        >,
-        ZarrError,
-    > {
+    ) -> Result<Arc<dyn Storage>, ZarrError> {
+        use icechunk::ObjectStorage;
+
         let settings = self
             .object_store_configs
             .get(url)
@@ -234,57 +266,29 @@ impl GeoZarrClient {
         };
 
         let bucket = normalize_s3_prefix(url.as_str());
-        new_s3_object_store_storage(
-            options,
+        let storage = ObjectStorage::new_s3(
             bucket,
-            prefix.map(str::to_string),
+            prefix.map(|val| val.to_string()),
             credentials,
+            Some(options),
             vec![],
             vec![],
         )
         .await
-        .map_err(ZarrError::IcechunkStorageError)
-    }
+        .map_err(ZarrError::IcechunkStorageError)?;
 
-    pub fn build_object_store(
-        url: &Url,
-        _prefix: Option<&'_ str>,
-    ) -> Result<Arc<dyn ObjectStore>, ZarrError> {
-        match url.scheme() {
-            "file" => {
-                let path = url
-                    .to_file_path()
-                    .map_err(|_| object_store::Error::Generic {
-                        store: "LocalFileSystem",
-                        source: "Invalid file URL path".into(),
-                    })
-                    .map_err(ZarrError::ObjectStoreError)?;
-                let store =
-                    LocalFileSystem::new_with_prefix(path).map_err(ZarrError::ObjectStoreError)?;
-                Ok(Arc::new(store))
-            }
-            "http" | "https" => {
-                let store = HttpBuilder::new()
-                    .with_url(url.as_str())
-                    .build()
-                    .map_err(ZarrError::ObjectStoreError)?;
-                Ok(Arc::new(store))
-            }
-            scheme => Err(ZarrError::ObjectStoreError(Error::Generic {
-                store: "ObjectStoreRegistry",
-                source: format!("Unsupported object store scheme: {scheme}").into(),
-            })),
-        }
+        Ok(Arc::new(storage))
     }
 
     // Icechunk only allows async creation of `ObjectStorage`
     pub async fn build_icechunk_store(
         &self,
         url: &Url,
-        prefix: Option<&'_ str>,
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] prefix: Option<&'_ str>,
         virtual_chunks_url: Option<&Url>,
     ) -> Result<AsyncIcechunkStore, ZarrError> {
         let storage = match url.scheme() {
+            #[cfg(not(target_arch = "wasm32"))]
             "file" => {
                 let path = url.to_file_path().map_err(|_| {
                     ZarrError::ObjectStoreError(Error::Generic {
@@ -298,7 +302,8 @@ impl GeoZarrClient {
             }
             "http" | "https" => new_http_storage(url.as_str(), None, None)
                 .map_err(ZarrError::IcechunkStorageError)?,
-            "s3" => self.build_s3_storage(url, prefix).await?,
+            #[cfg(not(target_arch = "wasm32"))]
+            "s3" => self.build_icechunk_s3_storage(url, prefix).await?,
             scheme => {
                 return Err(ZarrError::ObjectStoreError(Error::Generic {
                     store: "ObjectStoreRegistry",
@@ -306,7 +311,6 @@ impl GeoZarrClient {
                 }));
             }
         };
-
         let virtual_chunks_url = if let Some(virtual_chunks_url) = virtual_chunks_url {
             virtual_chunks_url
         } else {
@@ -842,6 +846,7 @@ macro_rules! sample {
     };
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn normalize_s3_prefix(raw_prefix: &str) -> String {
     let mut s = raw_prefix.trim();
     if let Some(rest) = s.strip_prefix("s3://") {

@@ -1,4 +1,5 @@
 use core::f64;
+use proj4rs::transform::transform;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -75,21 +76,25 @@ pub(crate) fn native_cell_res(
     src_crs: &str,
 ) -> Result<f64, ZarrError> {
     let bbox = BBox::from_cell(cell_id).map_err(|_| ZarrError::BoundingBoxError(cell_id))?;
-    let inv_trafo =
-        proj::Proj::try_from((target_crs, src_crs)).map_err(ZarrError::ProjCreateError)?;
+    let target_proj =
+        proj4rs::Proj::from_proj_string(target_crs).map_err(ZarrError::ProjectionError)?;
+    let source_proj =
+        proj4rs::Proj::from_proj_string(src_crs).map_err(ZarrError::ProjectionError)?;
 
-    let (x1, y1) = inv_trafo
-        .convert((bbox.xmin, bbox.ymin))
-        .map_err(ZarrError::ProjError)?; // bottom-left
-    let (x2, y2) = inv_trafo
-        .convert((bbox.xmax, bbox.ymin))
-        .map_err(ZarrError::ProjError)?; // bottom-right
-    let (x3, y3) = inv_trafo
-        .convert((bbox.xmin, bbox.ymax))
-        .map_err(ZarrError::ProjError)?; // top-left
-    let (x4, y4) = inv_trafo
-        .convert((bbox.xmax, bbox.ymax))
-        .map_err(ZarrError::ProjError)?; // top-right
+    let mut points = vec![
+        (bbox.xmin, bbox.ymin), // bottom-left
+        (bbox.xmax, bbox.ymin), // bottom-right
+        (bbox.xmin, bbox.ymax), // top-left
+        (bbox.xmax, bbox.ymax), // top-right
+    ];
+
+    transform(&target_proj, &source_proj, &mut *points.as_mut_slice())
+        .map_err(ZarrError::ProjectionError)?;
+
+    let (x1, y1) = points[0];
+    let (x2, y2) = points[1];
+    let (x3, y3) = points[2];
+    let (x4, y4) = points[3];
 
     let min_x = x1.min(x2).min(x3).min(x4);
     let max_x = x1.max(x2).max(x3).max(x4);

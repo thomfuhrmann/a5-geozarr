@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use a5::{LonLat, cell_to_lonlat};
+use proj4rs::{Proj, transform::transform};
 
 use crate::{
     error::ZarrError,
@@ -45,8 +46,8 @@ impl WarpGrid {
         let src_inv_affine = Self::inverse_affine(spatial_transform);
 
         // inverse spatial coordinate transformation
-        let inv_trafo =
-            proj::Proj::try_from((TARGET_CRS, crs_str)).map_err(ZarrError::ProjCreateError)?;
+        let target_proj = Proj::from_proj_string(TARGET_CRS).map_err(ZarrError::ProjectionError)?;
+        let source_proj = Proj::from_proj_string(crs_str).map_err(ZarrError::ProjectionError)?;
 
         let mut cell_grid_left = i64::MAX;
         let mut cell_grid_right = i64::MIN;
@@ -69,9 +70,13 @@ impl WarpGrid {
             let x_target = longitude.0;
             let y_target = latitude.0;
 
-            let (mut x_src, y_src) = inv_trafo
-                .convert((x_target, y_target))
-                .map_err(ZarrError::ProjError)?;
+            let mut point = (x_target, y_target);
+
+            transform(&target_proj, &source_proj, &mut point)
+                .map_err(ZarrError::ProjectionError)?;
+
+            let mut x_src = point.0;
+            let y_src = point.1;
 
             if src_uses_0_360 && x_src < 0.0 {
                 x_src += 360.0;

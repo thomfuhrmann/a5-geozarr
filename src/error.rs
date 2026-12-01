@@ -2,8 +2,8 @@
 
 use std::{array::TryFromSliceError, num::ParseFloatError, path::PathBuf};
 
+use icechunk::{StorageError, repository::RepositoryError};
 use zarrs::array::{ElementError, data_type::api::DataTypeFillValueError};
-use zarrs_icechunk::icechunk::{StorageError, repository::RepositoryError};
 
 /// Errors that can occur when working with Zarr stores
 #[non_exhaustive]
@@ -39,12 +39,9 @@ pub enum ZarrError {
     /// Float parse error
     #[error("Float parsing error: {0}")]
     ParseFloatError(#[source] ParseFloatError),
-    /// Projection creation error
-    #[error("Projection create error: {0}")]
-    ProjCreateError(#[source] proj::ProjCreateError),
     /// General projection error
     #[error("Conversion error: {0}")]
-    ProjError(#[source] proj::ProjError),
+    ProjectionError(#[source] proj4rs::errors::Error),
     /// Time metadata error
     #[error("Time metadata error: {0}")]
     TimeError(String),

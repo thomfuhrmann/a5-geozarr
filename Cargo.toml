@@ -1,34 +1,56 @@
 [package]
 name = "a5-geozarr"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 a5 = { git = "https://github.com/felixpalmer/a5-rs" }
+async-trait = "0.1.92"
 bytemuck = "1.25.2"
-chrono = "0.4.43"
 dashmap = "6.2.1"
-icechunk = "2.3.0"
+futures = "0.3.34"
 inventory = "0.3.25"
 moka = { version = "0.12.16", features = ["future"] }
 ndarray = "0.17.2"
-proj = "0.32.0"
+proj4rs = "0.3.1"
 serde = "1.0.229"
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 url = "2.5.8"
 zarr-cast-value = "0.5.1"
-zarrs = { version = "0.23.0", features = ["async", "zlib"] }
-zarrs_icechunk = "0.6.0"
-zarrs_object_store = "0.7.0"
 zarrs_plugin = "0.4.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-object_store = { version = "0.14.2", default-features = false, features = [
+icechunk-storage = "2.4.1"
+icechunk = { version = "2.4.1", default-features = false, features = [
+    "object-store-http",
+] }
+zarrs = { version = "0.23.14", default-features = false, features = [
+    "async",
+    "ndarray",
+] }
+zarrs_object_store = { version = "0.7.0", default-features = false, features = [
     "http",
 ] }
+object_store = { version = "0.14.2", default-features = false, features = [
+    "http-base",
+    "reqwest",
+    "ring",
+] }
+tokio = { version = "1.54.1", features = ["rt", "sync", "macros"] }
+chrono = { version = "0.4.43", features = ["wasmbind"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+getrandom_0_3 = { package = "getrandom", version = "0.3", features = [
+    "wasm_js",
+] }
+getrandom_0_2 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = "0.4.43"
+icechunk = "2.4.1"
+icechunk-storage = "2.4.1"
+zarrs = { version = "0.23.14", features = ["async", "zlib", "ndarray"] }
+zarrs_object_store = "0.7.0"
 object_store = { version = "0.14.2", default-features = false, features = [
     "fs",
     "http",
@@ -36,7 +58,13 @@ object_store = { version = "0.14.2", default-features = false, features = [
     "azure",
     "gcp",
 ] }
+tokio = { version = "1.54.1" }
+
+[patch.crates-io]
+icechunk = { git = "https://github.com/thomfuhrmann/icechunk.git" }
+icechunk-storage = { git = "https://github.com/thomfuhrmann/icechunk.git" }
+icechunk-arrow-object-store = { git = "https://github.com/thomfuhrmann/icechunk.git" }
+zarrs_object_store = { git = "https://github.com/thomfuhrmann/zarrs_object_store.git" }
 
 [dev-dependencies]
-tokio = "1.53.3"
 csv = "1.4.0"
