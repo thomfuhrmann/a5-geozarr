@@ -41,6 +41,7 @@ dependencies = [
  "zarrs",
  "zarrs_object_store",
  "zarrs_plugin",
+ "zarrs_storage",
 ]
 
 [[package]]

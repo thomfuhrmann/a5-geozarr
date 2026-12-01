@@ -641,7 +641,14 @@ impl GeoZarrClient {
             )
             .await?;
 
-        if dim_indices.len() != dimension_names.len() - 2 {
+        let expected_non_spatial = dimension_names.len().checked_sub(2).ok_or_else(|| {
+            ZarrError::DimensionError(format!(
+                "Array must have at least 2 dimensions, got {}",
+                dimension_names.len()
+            ))
+        })?;
+
+        if dim_indices.len() != expected_non_spatial {
             return Err(ZarrError::DimensionError(format!(
                 "Number of non-spatial dimensions in query must be 2 less than the array dimensions, received: {}, expected: {}",
                 dim_indices.len(),
@@ -1043,6 +1050,42 @@ mod tests {
             }
             _ => panic!("wrong data type"),
         }
+        Ok(())
+    }
+
+    fn assert_send<T: Send>(_: T) {}
+
+    #[tokio::test]
+    async fn test_send() -> Result<(), Box<dyn std::error::Error>> {
+        let endpoint_url = Url::parse("https://webgis.geoinformation.dev")?;
+        let config = ObjectStoreConfig {
+            region: "eu-central-1".to_string(),
+            endpoint_url,
+            force_path_style: true,
+            anonymous: true,
+            access_key_id: None,
+            secret_access_key: None,
+        };
+        let bucket = Url::parse("s3://geozarr")?;
+        let client = GeoZarrClient::new().with_object_store_config(bucket.clone(), config);
+        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids");
+        let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
+        let query_coords = QueryCoordsBuilder::new()
+            .insert_range_dt_str(
+                "time",
+                Some("2025-09-01T00:00:00Z"),
+                Some("2025-12-01T00:00:00Z"),
+            )?
+            .build();
+        let store_target = StoreTarget::new(
+            &bucket,
+            Some("spartacus.icechunk.zarr"),
+            StoreType::Icechunk,
+            Some(&virtual_chunks_url),
+        );
+        let query = DataQuery::new(&cells, "RR", query_coords);
+        assert_send(client.fetch_data(store_target, query));
         Ok(())
     }
 }
