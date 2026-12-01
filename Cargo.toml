@@ -63,7 +63,6 @@ tokio = { version = "1.54.1" }
 [patch.crates-io]
 icechunk = { git = "https://github.com/thomfuhrmann/icechunk.git" }
 icechunk-storage = { git = "https://github.com/thomfuhrmann/icechunk.git" }
-icechunk-arrow-object-store = { git = "https://github.com/thomfuhrmann/icechunk.git" }
 zarrs_object_store = { git = "https://github.com/thomfuhrmann/zarrs_object_store.git" }
 
 [dev-dependencies]

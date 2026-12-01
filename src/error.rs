@@ -67,13 +67,13 @@ pub enum ZarrError {
     #[error("Json error: {0}")]
     JsonError(#[source] serde_json::Error),
     /// Fill value conversion error
-    #[error("Fill value from slice error: {0}")]
+    #[error("Fill value source slice error: {0}")]
     FillValueError(#[source] TryFromSliceError),
     /// Bounding box error
-    #[error("Can not convert from cells to bounding box: {0}")]
+    #[error("Can not convert source cells to bounding box: {0}")]
     BoundingBoxError(u64),
     /// Coordinate conversion error
-    #[error("Can not convert from cell id to coordinates: {0}")]
+    #[error("Can not convert source cell id to coordinates: {0}")]
     ConvertLonLatError(String),
     /// Node path error
     #[error("Can not find node: {0}")]
@@ -101,7 +101,7 @@ pub enum ZarrError {
     ShapeError(ndarray::ShapeError),
     /// Fill value conversion error
     #[error("Codec error: {0}")]
-    CodecError(#[from] DataTypeFillValueError),
+    CodecError(#[source] DataTypeFillValueError),
     /// Element error
     #[error("Element error: {0}")]
     ElementError(#[source] ElementError),
