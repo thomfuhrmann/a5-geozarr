@@ -77,15 +77,15 @@ pub(crate) fn native_cell_res(
 ) -> Result<f64, ZarrError> {
     let bbox = BBox::from_cell(cell_id).map_err(|_| ZarrError::BoundingBoxError(cell_id))?;
     let target_proj =
-        proj4rs::Proj::from_proj_string(target_crs).map_err(ZarrError::ProjectionError)?;
+        proj4rs::Proj::from_user_string(target_crs).map_err(ZarrError::ProjectionError)?;
     let source_proj =
-        proj4rs::Proj::from_proj_string(src_crs).map_err(ZarrError::ProjectionError)?;
+        proj4rs::Proj::from_user_string(src_crs).map_err(ZarrError::ProjectionError)?;
 
     let mut points = vec![
-        (bbox.xmin, bbox.ymin), // bottom-left
-        (bbox.xmax, bbox.ymin), // bottom-right
-        (bbox.xmin, bbox.ymax), // top-left
-        (bbox.xmax, bbox.ymax), // top-right
+        (bbox.xmin.to_radians(), bbox.ymin.to_radians()), // bottom-left
+        (bbox.xmax.to_radians(), bbox.ymin.to_radians()), // bottom-right
+        (bbox.xmin.to_radians(), bbox.ymax.to_radians()), // top-left
+        (bbox.xmax.to_radians(), bbox.ymax.to_radians()), // top-right
     ];
 
     transform(&target_proj, &source_proj, &mut *points.as_mut_slice())

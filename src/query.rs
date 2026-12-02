@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
+use url::Url;
 use zarrs::array::{
     DataType,
     data_type::{
@@ -11,7 +12,7 @@ use zarrs::array::{
     },
 };
 
-use crate::error::ZarrError;
+use crate::{client::StoreType, error::ZarrError};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -300,6 +301,51 @@ impl QueryCoordsBuilder {
     /// Converts the fiven datetime string into a `chrono::DateTime<Utc>`
     pub fn convert_to_dt(dt_str: &str) -> Result<DateTime<Utc>, chrono::ParseError> {
         Ok(DateTime::parse_from_rfc3339(dt_str)?.with_timezone(&Utc))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StoreTarget {
+    pub(crate) url: Url,
+    pub(crate) prefix: Option<String>,
+    pub(crate) store_type: StoreType,
+    pub(crate) virtual_chunks_url: Option<Url>,
+}
+
+impl StoreTarget {
+    pub fn new(
+        url: Url,
+        prefix: Option<String>,
+        store_type: StoreType,
+        virtual_chunks_url: Option<Url>,
+    ) -> Self {
+        Self {
+            url,
+            prefix,
+            store_type,
+            virtual_chunks_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DataQuery {
+    pub(crate) cell_ids: Arc<[u64]>,
+    pub(crate) data_var_name: String,
+    pub(crate) query_coords: HashMap<String, QuerySelection>,
+}
+
+impl DataQuery {
+    pub fn new(
+        cell_ids: Arc<[u64]>,
+        data_var_name: String,
+        query_coords: HashMap<String, QuerySelection>,
+    ) -> Self {
+        Self {
+            cell_ids,
+            data_var_name,
+            query_coords,
+        }
     }
 }
 

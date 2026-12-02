@@ -46,8 +46,8 @@ impl WarpGrid {
         let src_inv_affine = Self::inverse_affine(spatial_transform);
 
         // inverse spatial coordinate transformation
-        let target_proj = Proj::from_proj_string(TARGET_CRS).map_err(ZarrError::ProjectionError)?;
-        let source_proj = Proj::from_proj_string(crs_str).map_err(ZarrError::ProjectionError)?;
+        let target_proj = Proj::from_user_string(TARGET_CRS).map_err(ZarrError::ProjectionError)?;
+        let source_proj = Proj::from_user_string(crs_str).map_err(ZarrError::ProjectionError)?;
 
         let mut cell_grid_left = i64::MAX;
         let mut cell_grid_right = i64::MIN;
@@ -70,7 +70,7 @@ impl WarpGrid {
             let x_target = longitude.0;
             let y_target = latitude.0;
 
-            let mut point = (x_target, y_target);
+            let mut point = (x_target.to_radians(), y_target.to_radians());
 
             transform(&target_proj, &source_proj, &mut point)
                 .map_err(ZarrError::ProjectionError)?;

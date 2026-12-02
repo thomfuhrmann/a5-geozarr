@@ -47,7 +47,7 @@ use crate::{
         get_spatial_dims_indices, native_cell_res, select_best_level, zarr_nodes,
     },
     icechunk_store::AsyncIcechunkStore,
-    query::{CoordValue, CoordValues, QuerySelection},
+    query::{CoordValue, CoordValues, DataQuery, QuerySelection, StoreTarget},
     store::ZarrStore,
     warp_grid::{TARGET_CRS, WarpGrid},
 };
@@ -115,51 +115,6 @@ impl ObjectStoreConfig {
             anonymous: false,
             access_key_id: None,
             secret_access_key: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct StoreTarget<'a> {
-    url: &'a Url,
-    prefix: Option<&'a str>,
-    store_type: StoreType,
-    virtual_chunks_url: Option<&'a Url>,
-}
-
-impl<'a> StoreTarget<'a> {
-    pub fn new(
-        url: &'a Url,
-        prefix: Option<&'a str>,
-        store_type: StoreType,
-        virtual_chunks_url: Option<&'a Url>,
-    ) -> Self {
-        Self {
-            url,
-            prefix,
-            store_type,
-            virtual_chunks_url,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct DataQuery<'a> {
-    cell_ids: &'a [u64],
-    data_var_name: &'a str,
-    query_coords: HashMap<String, QuerySelection>,
-}
-
-impl<'a> DataQuery<'a> {
-    pub fn new(
-        cell_ids: &'a [u64],
-        data_var_name: &'a str,
-        query_coords: HashMap<String, QuerySelection>,
-    ) -> Self {
-        Self {
-            cell_ids,
-            data_var_name,
-            query_coords,
         }
     }
 }
@@ -346,7 +301,7 @@ impl GeoZarrClient {
 
     pub async fn get_or_build_store<'a>(
         &self,
-        store_params: StoreTarget<'a>,
+        store_params: StoreTarget,
     ) -> Result<Arc<ZarrStore>, ZarrError> {
         let StoreTarget {
             store_type,
@@ -355,7 +310,7 @@ impl GeoZarrClient {
             virtual_chunks_url,
         } = store_params;
 
-        let key = format!("{url}/{}", prefix.unwrap_or(""));
+        let key = format!("{url}/{}", prefix.clone().unwrap_or("".to_string()));
 
         if let Some(store) = self.store_registry.get(&key) {
             return Ok(Arc::clone(&store));
@@ -363,11 +318,11 @@ impl GeoZarrClient {
 
         let new_store = match store_type {
             StoreType::Zarr => {
-                let obj_store = Self::build_object_store(url, prefix)?;
+                let obj_store = Self::build_object_store(&url, prefix.as_deref())?;
                 Arc::new(ZarrStore::Zarr(AsyncObjectStore::new(obj_store)))
             }
             StoreType::Icechunk => Arc::new(ZarrStore::Icechunk(
-                self.build_icechunk_store(url, prefix, virtual_chunks_url)
+                self.build_icechunk_store(&url, prefix.as_deref(), virtual_chunks_url.as_ref())
                     .await?,
             )),
         };
@@ -529,8 +484,8 @@ impl GeoZarrClient {
     /// Retrieve data for given cells
     pub async fn fetch_data<'a>(
         &self,
-        store_target: StoreTarget<'a>,
-        data_query: DataQuery<'a>,
+        store_target: StoreTarget,
+        data_query: DataQuery,
     ) -> Result<(SampledData, Option<HashMap<String, CoordValues>>), ZarrError> {
         let DataQuery {
             cell_ids,
@@ -557,8 +512,12 @@ impl GeoZarrClient {
         let mut geozarr_metadata = GeozarrMetadata::from_node(&root_node)?;
 
         // Calculate absolute scales and corresponding layout items for multiscales
-        let resolutions =
-            calculate_resolution_levels(&root_node, &nodes, data_var_name, &geozarr_metadata)?;
+        let resolutions = calculate_resolution_levels(
+            &root_node,
+            &nodes,
+            data_var_name.as_str(),
+            &geozarr_metadata,
+        )?;
 
         // Take projection metadata from first resolution level
         let spatial_crs = if let Some(res) = resolutions
@@ -612,7 +571,7 @@ impl GeoZarrClient {
             .join(asset_suffix)
             .map_err(ZarrError::NodePathError)?;
         let array_path = asset_path
-            .join(data_var_name)
+            .join(data_var_name.as_str())
             .map_err(ZarrError::NodePathError)?;
 
         let array = Array::async_open(Arc::clone(&zarr_store), array_path.as_str())
@@ -634,8 +593,8 @@ impl GeoZarrClient {
         let dim_indices = self
             .load_dim_indices(
                 Arc::clone(&zarr_store),
-                url,
-                prefix,
+                &url,
+                prefix.as_deref(),
                 &asset_path,
                 query_coords,
             )
@@ -674,7 +633,7 @@ impl GeoZarrClient {
         let key = WarpCacheKey(crs_str, spatial_transform);
         let bbox = {
             let mut warp_grid = self.warp_grids.entry(key.clone()).or_default();
-            warp_grid.update_warp_grid(cell_ids, &geozarr_metadata)?
+            warp_grid.update_warp_grid(&cell_ids, &geozarr_metadata)?
         };
 
         let warp_grid = self.warp_grids.get(&key).ok_or(ZarrError::WarpError(
@@ -685,7 +644,7 @@ impl GeoZarrClient {
 
         if let Some(bbox) = bbox {
             sample!(
-                self, array, cell_ids, warp_grid, bbox, dimension_names, spatial_dims, dim_indices, spatial_indices,
+                self, array, &cell_ids, warp_grid, bbox, dimension_names, spatial_dims, dim_indices, spatial_indices,
                 Float32DataType => (f32, F32),
                 Float64DataType => (f64, F64),
                 UInt8DataType => (u8, U8),
@@ -906,22 +865,24 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_1() {
         let client = GeoZarrClient::new();
-        let cells = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
         let path = get_path("tests/fixtures/pyramid.zarr");
         let url = Url::from_file_path(path).expect("should have url");
         let query_coords = QueryCoordsBuilder::new()
             .insert_point_dt_str("time", "2014-12-31T12:00:00Z")
             .expect("should parse")
             .build();
-        let storage = StoreTarget::new(&url, None, StoreType::Zarr, None);
-        let query = DataQuery::new(&cells, "air", query_coords);
+        let storage = StoreTarget::new(url, None, StoreType::Zarr, None);
+        let query = DataQuery::new(cells, "air".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
             .await
             .expect("should fetch");
         match data {
-            (SampledData::F64(data), _) => assert_eq!(data.len(), cells.len()),
+            (SampledData::F64(data), _) => assert_eq!(data.len(), len),
             _ => panic!("wrong data type"),
         }
     }
@@ -929,23 +890,25 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_2() {
         let client = GeoZarrClient::new();
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
         let path = get_path("tests/fixtures/snowgrid.zarr");
         let url = Url::from_file_path(path).expect("should have url");
         let query_coords = QueryCoordsBuilder::new()
             .insert_point_dt_str("time", "2026-08-13T00:00:00Z")
             .expect("should parse")
             .build();
-        let storage = StoreTarget::new(&url, None, StoreType::Zarr, None);
-        let query = DataQuery::new(&cells, "liquid_water", query_coords);
+        let storage = StoreTarget::new(url, None, StoreType::Zarr, None);
+        let query = DataQuery::new(cells, "liquid_water".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
             .await
             .expect("should fetch");
 
         match data {
-            (SampledData::F32(data), _) => assert_eq!(data.len(), cells.len()),
+            (SampledData::F32(data), _) => assert_eq!(data.len(), len),
             _ => panic!("wrong data type"),
         }
     }
@@ -953,8 +916,10 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_3() {
         let client = GeoZarrClient::new();
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
         let path = get_path("tests/fixtures/spartacus.icechunk.zarr");
         let url = Url::from_file_path(path).expect("should be valid");
         let virtual_chunks_url =
@@ -963,15 +928,15 @@ mod tests {
             .insert_point_dt_str("time", "2025-10-21T00:00:00Z")
             .expect("should parse")
             .build();
-        let storage = StoreTarget::new(&url, None, StoreType::Icechunk, Some(&virtual_chunks_url));
-        let query = DataQuery::new(&cells, "RR", query_coords);
+        let storage = StoreTarget::new(url, None, StoreType::Icechunk, Some(virtual_chunks_url));
+        let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
             .await
             .expect("should fetch");
         match data {
             (SampledData::I32(data), _) => {
-                assert_eq!(data.len(), cells.len())
+                assert_eq!(data.len(), len)
             }
             _ => panic!("wrong data type"),
         }
@@ -980,8 +945,10 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_4() {
         let client = GeoZarrClient::new();
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
         let path = get_path("tests/fixtures/spartacus.icechunk.zarr");
         let url = Url::from_file_path(path).expect("should be valid");
         let virtual_chunks_url =
@@ -994,15 +961,15 @@ mod tests {
             )
             .expect("should parse")
             .build();
-        let storage = StoreTarget::new(&url, None, StoreType::Icechunk, Some(&virtual_chunks_url));
-        let query = DataQuery::new(&cells, "RR", query_coords);
+        let storage = StoreTarget::new(url, None, StoreType::Icechunk, Some(virtual_chunks_url));
+        let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
             .await
             .expect("should fetch");
         match data {
             (SampledData::I32(data), _) => {
-                assert_eq!(data.len(), cells.len())
+                assert_eq!(data.len(), len)
             }
             _ => panic!("wrong data type"),
         }
@@ -1021,8 +988,10 @@ mod tests {
         };
         let bucket = Url::parse("s3://geozarr")?;
         let client = GeoZarrClient::new().with_object_store_config(bucket.clone(), config);
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
         let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
@@ -1032,12 +1001,12 @@ mod tests {
             )?
             .build();
         let storage = StoreTarget::new(
-            &bucket,
-            Some("spartacus.icechunk.zarr"),
+            bucket,
+            Some("spartacus.icechunk.zarr".to_string()),
             StoreType::Icechunk,
-            Some(&virtual_chunks_url),
+            Some(virtual_chunks_url),
         );
-        let query = DataQuery::new(&cells, "RR", query_coords);
+        let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
             .await
@@ -1046,7 +1015,7 @@ mod tests {
         match data {
             (SampledData::I32(data), coords) => {
                 println!("{coords:?}");
-                assert_eq!(data.len(), cells.len())
+                assert_eq!(data.len(), len)
             }
             _ => panic!("wrong data type"),
         }
@@ -1068,8 +1037,9 @@ mod tests {
         };
         let bucket = Url::parse("s3://geozarr")?;
         let client = GeoZarrClient::new().with_object_store_config(bucket.clone(), config);
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
         let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
@@ -1079,12 +1049,12 @@ mod tests {
             )?
             .build();
         let store_target = StoreTarget::new(
-            &bucket,
-            Some("spartacus.icechunk.zarr"),
+            bucket,
+            Some("spartacus.icechunk.zarr".to_string()),
             StoreType::Icechunk,
-            Some(&virtual_chunks_url),
+            Some(virtual_chunks_url),
         );
-        let query = DataQuery::new(&cells, "RR", query_coords);
+        let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         assert_send(client.fetch_data(store_target, query));
         Ok(())
     }
