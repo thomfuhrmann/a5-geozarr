@@ -299,7 +299,7 @@ impl GeoZarrClient {
         Ok(store)
     }
 
-    pub async fn get_or_build_store<'a>(
+    pub async fn get_or_build_store(
         &self,
         store_params: StoreTarget,
     ) -> Result<Arc<ZarrStore>, ZarrError> {
@@ -482,7 +482,7 @@ impl GeoZarrClient {
     }
 
     /// Retrieve data for given cells
-    pub async fn fetch_data<'a>(
+    pub async fn fetch_data(
         &self,
         store_target: StoreTarget,
         data_query: DataQuery,
@@ -1006,6 +1006,40 @@ mod tests {
             StoreType::Icechunk,
             Some(virtual_chunks_url),
         );
+        let query = DataQuery::new(cells, "RR".to_string(), query_coords);
+        let data = client
+            .fetch_data(storage, query)
+            .await
+            .expect("should fetch");
+
+        match data {
+            (SampledData::I32(data), coords) => {
+                println!("{coords:?}");
+                assert_eq!(data.len(), len)
+            }
+            _ => panic!("wrong data type"),
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_fetch_http() -> Result<(), Box<dyn std::error::Error>> {
+        let client = GeoZarrClient::new();
+        let bucket =
+            Url::parse("https://webgis.geoinformation.dev/geozarr/spartacus.icechunk.zarr")?;
+        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids")
+            .into();
+        let len = cells.len();
+        let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
+        let query_coords = QueryCoordsBuilder::new()
+            .insert_range_dt_str(
+                "time",
+                Some("2025-09-01T00:00:00Z"),
+                Some("2025-12-01T00:00:00Z"),
+            )?
+            .build();
+        let storage = StoreTarget::new(bucket, None, StoreType::Icechunk, Some(virtual_chunks_url));
         let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
