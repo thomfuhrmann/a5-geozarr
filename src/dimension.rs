@@ -149,7 +149,11 @@ async fn find_absolute_offset<T: ElementOwned + PartialOrd + std::fmt::Debug + C
                 if mid_chunk == 0 {
                     return Ok((None, Some(Ordering::Less)));
                 } else if mid_chunk == low_chunk {
-                    return Ok((Some(mid_chunk * chunk_size - 1), None));
+                    if mid_chunk != high_chunk {
+                        return Ok((Some(mid_chunk * chunk_size - 1), None));
+                    } else {
+                        return Ok((Some(mid_chunk * chunk_size), None));
+                    }
                 }
                 high_chunk = mid_chunk - 1;
             } else if order.is_past_end(&val, chunk_end_val) {

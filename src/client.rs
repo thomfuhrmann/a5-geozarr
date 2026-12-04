@@ -640,7 +640,6 @@ impl GeoZarrClient {
             let mut warp_grid = self.warp_grids.entry(key.clone()).or_default();
             warp_grid.update_warp_grid(&cell_ids, &geozarr_metadata)?
         };
-        println!("{bbox:?}");
 
         let warp_grid = self.warp_grids.get(&key).ok_or(ZarrError::WarpError(
             "Missing warp grid (unexpected)".into(),
@@ -726,7 +725,7 @@ impl GeoZarrClient {
         let width = xmax - xmin;
         let height = ymax - ymin;
 
-        if width <= 0 || height <= 0 {
+        if width < 0 || height < 0 {
             return Ok(sampled_data);
         }
 
@@ -735,7 +734,7 @@ impl GeoZarrClient {
                 let rel_right = right - xmin;
                 let rel_down = down - ymin;
 
-                if rel_right >= 0 && rel_right < width && rel_down >= 0 && rel_down < height {
+                if rel_right >= 0 && rel_right <= width && rel_down >= 0 && rel_down <= height {
                     let map = spatial_indices
                         .iter()
                         .cloned()
@@ -1028,8 +1027,6 @@ mod tests {
         let client = GeoZarrClient::new();
         let bucket =
             Url::parse("https://webgis.geoinformation.dev/geozarr/spartacus_mat.icechunk.zarr")?;
-        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids");
         let cells = vec![
             7680300159644729344,
             7680300160718471168,
@@ -1040,7 +1037,7 @@ mod tests {
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
                 "time",
-                Some("2025-01-01T00:00:00Z"),
+                Some("2024-12-01T00:00:00Z"),
                 Some("2025-12-01T00:00:00Z"),
             )?
             .build();
