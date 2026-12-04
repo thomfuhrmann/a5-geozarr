@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -330,14 +330,14 @@ impl StoreTarget {
 
 #[derive(Debug, Clone)]
 pub struct DataQuery {
-    pub(crate) cell_ids: Arc<[u64]>,
+    pub(crate) cell_ids: Vec<u64>,
     pub(crate) data_var_name: String,
     pub(crate) query_coords: HashMap<String, QuerySelection>,
 }
 
 impl DataQuery {
     pub fn new(
-        cell_ids: Arc<[u64]>,
+        cell_ids: Vec<u64>,
         data_var_name: String,
         query_coords: HashMap<String, QuerySelection>,
     ) -> Self {

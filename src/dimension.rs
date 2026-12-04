@@ -1,7 +1,7 @@
 use std::{cmp::Ordering, ops::Range};
 
 use chrono::{DateTime, NaiveDate, TimeDelta, TimeZone, Utc};
-use moka::sync::Cache;
+use dashmap::DashMap;
 use zarrs::array::{
     Array, ArrayBytes, ArrayError, ElementOwned,
     data_type::{
@@ -46,21 +46,21 @@ impl_integer_cache_key!(i32, i64, u32, u64);
 /// A cache for mappings from coordinate values to offsets
 #[derive(Debug, Clone)]
 pub struct ChunkIndex {
-    cache: Cache<u64, (Option<u64>, Option<Ordering>)>,
+    cache: DashMap<u64, (Option<u64>, Option<Ordering>)>,
 }
 
 impl Default for ChunkIndex {
     fn default() -> Self {
         Self {
-            cache: Cache::new(10_000),
+            cache: DashMap::new(),
         }
     }
 }
 
 impl ChunkIndex {
-    pub fn with_capacity(cap: u64) -> Self {
+    pub fn with_capacity(cap: usize) -> Self {
         Self {
-            cache: Cache::new(cap),
+            cache: DashMap::with_capacity(cap),
         }
     }
 
@@ -74,7 +74,7 @@ impl ChunkIndex {
     ) -> Result<(Option<u64>, Option<Ordering>), ZarrError> {
         let key = val.clone().to_cache_key();
         if let Some(loc) = self.cache.get(&key) {
-            Ok(loc)
+            Ok(*loc)
         } else {
             let (loc, order) = find_absolute_offset(coords, val, reverse).await?;
             self.cache.insert(key, (loc, order));
@@ -551,7 +551,7 @@ pub async fn get_coord_values(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 
     use zarrs::array::data_type::{Float64DataType, Int64DataType};

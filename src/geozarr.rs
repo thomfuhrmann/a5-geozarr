@@ -580,7 +580,7 @@ pub(crate) fn select_best_level(
         .map(|lvl| &lvl.item))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 
     use zarrs::array::Array;

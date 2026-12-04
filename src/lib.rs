@@ -7,6 +7,6 @@ pub mod geozarr;
 pub mod icechunk_store;
 pub mod query;
 pub mod store;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub mod test_utils;
 pub mod warp_grid;

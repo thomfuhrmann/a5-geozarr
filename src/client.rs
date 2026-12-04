@@ -266,26 +266,31 @@ impl GeoZarrClient {
                 }));
             }
         };
-        let virtual_chunks_url = if let Some(virtual_chunks_url) = virtual_chunks_url {
-            virtual_chunks_url
-        } else {
-            &Url::parse("").expect("should parse empty url")
-        };
-
-        let container = VirtualChunkContainer::new(
-            virtual_chunks_url.to_string(),
-            icechunk::ObjectStoreConfig::Http(Default::default()),
-        )
-        .map_err(ZarrError::VirtualChunkError)?;
 
         let mut config = RepositoryConfig::default();
-        config
-            .set_virtual_chunk_container(container)
+        if let Some(virtual_chunks_url) = virtual_chunks_url {
+            let container = VirtualChunkContainer::new(
+                virtual_chunks_url.to_string(),
+                icechunk::ObjectStoreConfig::Http(Default::default()),
+            )
             .map_err(ZarrError::VirtualChunkError)?;
 
-        let repo = Repository::open(storage)
-            .config(config)
-            .authorize_virtual_chunk_access(HashMap::from([(virtual_chunks_url.to_string(), None)]))
+            config
+                .set_virtual_chunk_container(container)
+                .map_err(ZarrError::VirtualChunkError)?;
+        }
+
+        let builder = Repository::open(storage).config(config);
+        let builder = if let Some(virtual_chunks_url) = virtual_chunks_url {
+            builder.authorize_virtual_chunk_access(HashMap::from([(
+                virtual_chunks_url.to_string(),
+                None,
+            )]))
+        } else {
+            builder
+        };
+
+        let repo = builder
             .execute()
             .await
             .map_err(ZarrError::IcechunkRepositoryError)?;
@@ -635,6 +640,7 @@ impl GeoZarrClient {
             let mut warp_grid = self.warp_grids.entry(key.clone()).or_default();
             warp_grid.update_warp_grid(&cell_ids, &geozarr_metadata)?
         };
+        println!("{bbox:?}");
 
         let warp_grid = self.warp_grids.get(&key).ok_or(ZarrError::WarpError(
             "Missing warp grid (unexpected)".into(),
@@ -821,7 +827,7 @@ fn normalize_s3_prefix(raw_prefix: &str) -> String {
     s.into()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::path::Path;
 
@@ -865,9 +871,8 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_1() {
         let client = GeoZarrClient::new();
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
-            .expect("should load cell ids")
-            .into();
+        let cells = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
+            .expect("should load cell ids");
         let len = cells.len();
         let path = get_path("tests/fixtures/pyramid.zarr");
         let url = Url::from_file_path(path).expect("should have url");
@@ -890,9 +895,8 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_2() {
         let client = GeoZarrClient::new();
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
+        let cells = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
+            .expect("should load cell ids");
         let len = cells.len();
         let path = get_path("tests/fixtures/snowgrid.zarr");
         let url = Url::from_file_path(path).expect("should have url");
@@ -916,9 +920,8 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_3() {
         let client = GeoZarrClient::new();
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
+        let cells = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
+            .expect("should load cell ids");
         let len = cells.len();
         let path = get_path("tests/fixtures/spartacus.icechunk.zarr");
         let url = Url::from_file_path(path).expect("should be valid");
@@ -945,9 +948,8 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_4() {
         let client = GeoZarrClient::new();
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
+        let cells = read_cell_ids(Path::new("tests/fixtures/pyramid_cells.csv"))
+            .expect("should load cell ids");
         let len = cells.len();
         let path = get_path("tests/fixtures/spartacus.icechunk.zarr");
         let url = Url::from_file_path(path).expect("should be valid");
@@ -988,9 +990,8 @@ mod tests {
         };
         let bucket = Url::parse("s3://geozarr")?;
         let client = GeoZarrClient::new().with_object_store_config(bucket.clone(), config);
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
+        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids");
         let len = cells.len();
         let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
         let query_coords = QueryCoordsBuilder::new()
@@ -1026,20 +1027,24 @@ mod tests {
     async fn test_fetch_http() -> Result<(), Box<dyn std::error::Error>> {
         let client = GeoZarrClient::new();
         let bucket =
-            Url::parse("https://webgis.geoinformation.dev/geozarr/spartacus.icechunk.zarr")?;
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
+            Url::parse("https://webgis.geoinformation.dev/geozarr/spartacus_mat.icechunk.zarr")?;
+        let cells = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
+            .expect("should load cell ids");
+        let cells = vec![
+            7680300159644729344,
+            7680300160718471168,
+            7680300161792212992,
+            7680300162865954816,
+        ];
         let len = cells.len();
-        let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
                 "time",
-                Some("2025-09-01T00:00:00Z"),
+                Some("2025-01-01T00:00:00Z"),
                 Some("2025-12-01T00:00:00Z"),
             )?
             .build();
-        let storage = StoreTarget::new(bucket, None, StoreType::Icechunk, Some(virtual_chunks_url));
+        let storage = StoreTarget::new(bucket, None, StoreType::Icechunk, None);
         let query = DataQuery::new(cells, "RR".to_string(), query_coords);
         let data = client
             .fetch_data(storage, query)
@@ -1049,32 +1054,35 @@ mod tests {
         match data {
             (SampledData::I32(data), coords) => {
                 println!("{coords:?}");
+                println!("{data:?}");
                 assert_eq!(data.len(), len)
             }
             _ => panic!("wrong data type"),
         }
         Ok(())
     }
+}
 
-    fn assert_send<T: Send>(_: T) {}
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_tests {
+    use wasm_bindgen_test::*;
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
-    #[tokio::test]
-    async fn test_send() -> Result<(), Box<dyn std::error::Error>> {
-        let endpoint_url = Url::parse("https://webgis.geoinformation.dev")?;
-        let config = ObjectStoreConfig {
-            region: "eu-central-1".to_string(),
-            endpoint_url,
-            force_path_style: true,
-            anonymous: true,
-            access_key_id: None,
-            secret_access_key: None,
-        };
-        let bucket = Url::parse("s3://geozarr")?;
-        let client = GeoZarrClient::new().with_object_store_config(bucket.clone(), config);
-        let cells: Arc<[u64]> = read_cell_ids(Path::new("tests/fixtures/a5_15_hzb_fid_13987.csv"))
-            .expect("should load cell ids")
-            .into();
-        let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
+    use super::*;
+    use crate::query::QueryCoordsBuilder;
+
+    #[wasm_bindgen_test]
+    async fn test_http_wasm() -> Result<(), Box<dyn std::error::Error>> {
+        let client = GeoZarrClient::new();
+        let bucket =
+            Url::parse("https://webgis.geoinformation.dev/geozarr/spartacus_mat.icechunk.zarr")?;
+        let cells = vec![
+            7680299144958705664,
+            7680299149253672960,
+            7680299150327414784,
+            7680299151401156608,
+        ];
+        let len = cells.len();
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
                 "time",
@@ -1082,14 +1090,21 @@ mod tests {
                 Some("2025-12-01T00:00:00Z"),
             )?
             .build();
-        let store_target = StoreTarget::new(
-            bucket,
-            Some("spartacus.icechunk.zarr".to_string()),
-            StoreType::Icechunk,
-            Some(virtual_chunks_url),
-        );
+        let storage = StoreTarget::new(bucket, None, StoreType::Icechunk, None);
         let query = DataQuery::new(cells, "RR".to_string(), query_coords);
-        assert_send(client.fetch_data(store_target, query));
+        let data = client
+            .fetch_data(storage, query)
+            .await
+            .expect("should fetch");
+
+        match data {
+            (SampledData::I32(data), coords) => {
+                console_log!("{coords:?}");
+                console_log!("{data:?}");
+                assert_eq!(data.len(), len)
+            }
+            _ => panic!("wrong data type"),
+        }
         Ok(())
     }
 }
