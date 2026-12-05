@@ -119,15 +119,15 @@ impl ArrayToArrayCodecTraits for ScaleOffsetCodec {
         let raw_bytes = bytes.into_fixed()?;
         let mut encoded_bytes = Vec::with_capacity(raw_bytes.len());
         if data_type.is::<Float32DataType>() {
-            for chunk in raw_bytes.chunks_exact(4) {
-                let val = f32::from_ne_bytes(chunk.try_into().unwrap());
+            for chunk in raw_bytes.as_chunks::<4>().0 {
+                let val = f32::from_ne_bytes(*chunk);
                 let transformed = scale * (val - offset);
                 encoded_bytes.extend_from_slice(&transformed.to_ne_bytes());
             }
             Ok(ArrayBytes::from(encoded_bytes))
         } else if data_type.is::<Float64DataType>() {
-            for chunk in raw_bytes.chunks_exact(8) {
-                let val = f64::from_ne_bytes(chunk.try_into().unwrap());
+            for chunk in raw_bytes.as_chunks::<8>().0 {
+                let val = f64::from_ne_bytes(*chunk);
                 let transformed = scale as f64 * (val - offset as f64);
                 encoded_bytes.extend_from_slice(&transformed.to_ne_bytes());
             }
@@ -153,15 +153,15 @@ impl ArrayToArrayCodecTraits for ScaleOffsetCodec {
         let raw_bytes = bytes.into_fixed()?;
         let mut encoded_bytes = Vec::with_capacity(raw_bytes.len());
         if data_type.is::<Float32DataType>() {
-            for chunk in raw_bytes.chunks_exact(4) {
-                let val = f32::from_le_bytes(chunk.try_into().unwrap());
+            for chunk in raw_bytes.as_chunks::<4>().0 {
+                let val = f32::from_le_bytes(*chunk);
                 let transformed = val / scale + offset;
                 encoded_bytes.extend_from_slice(&transformed.to_le_bytes());
             }
             Ok(ArrayBytes::from(encoded_bytes))
         } else if data_type.is::<Float64DataType>() {
-            for chunk in raw_bytes.chunks_exact(8) {
-                let val = f64::from_le_bytes(chunk.try_into().unwrap());
+            for chunk in raw_bytes.as_chunks::<8>().0 {
+                let val = f64::from_le_bytes(*chunk);
                 let transformed = val / (scale as f64) + (offset as f64);
                 encoded_bytes.extend_from_slice(&transformed.to_le_bytes());
             }
