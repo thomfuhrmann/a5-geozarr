@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 use url::Url;
@@ -300,7 +300,35 @@ impl QueryCoordsBuilder {
 
     /// Converts the fiven datetime string into a `chrono::DateTime<Utc>`
     pub fn convert_to_dt(dt_str: &str) -> Result<DateTime<Utc>, chrono::ParseError> {
-        Ok(DateTime::parse_from_rfc3339(dt_str)?.with_timezone(&Utc))
+        let s = dt_str.trim();
+
+        // full RFC 3339 / ISO-8601 with offset or 'Z'
+        if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+            return Ok(dt.with_timezone(&Utc));
+        }
+
+        // naive datetime variants (UTC is assumed)
+        for fmt in [
+            "%Y-%m-%dT%H:%M:%S%.f",
+            "%Y-%m-%d %H:%M:%S%.f",
+            "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%dT%H:%M",
+            "%Y-%m-%d %H:%M",
+        ] {
+            if let Ok(naive_dt) = NaiveDateTime::parse_from_str(s, fmt) {
+                return Ok(Utc.from_utc_datetime(&naive_dt));
+            }
+        }
+
+        // date only -> 00:00:00 UTC on that date
+        if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+            let naive_dt = date.and_hms_opt(0, 0, 0).expect("midnight is valid");
+            return Ok(Utc.from_utc_datetime(&naive_dt));
+        }
+
+        // Fallback to surface a standard chrono::ParseError
+        DateTime::parse_from_rfc3339(s).map(|dt| dt.with_timezone(&Utc))
     }
 }
 

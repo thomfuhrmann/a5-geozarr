@@ -1,4 +1,5 @@
 pub mod bbox;
+pub mod chunk_index;
 pub mod client;
 pub mod codecs;
 pub mod dimension;

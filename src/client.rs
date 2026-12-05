@@ -40,7 +40,8 @@ use zarrs::{
 use zarrs_object_store::AsyncObjectStore;
 
 use crate::{
-    dimension::{ChunkIndex, DimMeta, get_coord_values},
+    chunk_index::ChunkIndex,
+    dimension::{DimMeta, get_coord_values},
     error::ZarrError,
     geozarr::{
         GeozarrMetadata, calculate_resolution_levels, get_proj, get_spatial_dims,
@@ -367,17 +368,19 @@ impl GeoZarrClient {
 
                         let range = match sel {
                             QuerySelection::Point(coord) => {
-                                let (offset, _) =
-                                    self.get_offset(&array, key, coord, &meta, true).await?;
+                                let (offset, _) = self
+                                    .get_offset(&array, key, coord, &meta, true, true)
+                                    .await?;
                                 offset.map(|offset| offset..(offset + 1))
                             }
                             QuerySelection::Range { start, end } => match (start, end) {
                                 (Some(start), Some(end)) => {
                                     let (start, start_ordering) = self
-                                        .get_offset(&array, key.clone(), start, &meta, false)
+                                        .get_offset(&array, key.clone(), start, &meta, false, false)
                                         .await?;
-                                    let (end, end_ordering) =
-                                        self.get_offset(&array, key, end, &meta, true).await?;
+                                    let (end, end_ordering) = self
+                                        .get_offset(&array, key, end, &meta, true, false)
+                                        .await?;
                                     match (start, end) {
                                         (Some(start), Some(end)) => Some(start..end + 1),
                                         (Some(start), None) => Some(start..total_len),
@@ -394,8 +397,9 @@ impl GeoZarrClient {
                                     }
                                 }
                                 (Some(start), None) => {
-                                    let (start, ordering) =
-                                        self.get_offset(&array, key, start, &meta, false).await?;
+                                    let (start, ordering) = self
+                                        .get_offset(&array, key, start, &meta, false, false)
+                                        .await?;
                                     if let Some(start) = start {
                                         Some(start..total_len)
                                     } else {
@@ -407,8 +411,9 @@ impl GeoZarrClient {
                                     }
                                 }
                                 (None, Some(end)) => {
-                                    let (end, ordering) =
-                                        self.get_offset(&array, key, end, &meta, true).await?;
+                                    let (end, ordering) = self
+                                        .get_offset(&array, key, end, &meta, true, false)
+                                        .await?;
                                     if let Some(end) = end {
                                         Some(0..end + 1)
                                     } else {
@@ -447,6 +452,7 @@ impl GeoZarrClient {
         val: CoordValue,
         meta: &DimMeta,
         reverse: bool,
+        point: bool,
     ) -> Result<(Option<u64>, Option<Ordering>), ZarrError> {
         let mut index = self.chunk_indices.entry(key).or_default();
         let data_type = array.data_type();
@@ -460,29 +466,39 @@ impl GeoZarrClient {
                 };
                 let raw = meta.datetime_to_raw(&val);
                 if data_type.is::<Float32DataType>() {
-                    index.get_chunk_index(array, raw as f32, reverse).await
+                    index
+                        .get_chunk_index(array, raw as f32, reverse, point)
+                        .await
                 } else if data_type.is::<Float64DataType>() {
-                    index.get_chunk_index(array, raw, reverse).await
+                    index.get_chunk_index(array, raw, reverse, point).await
                 } else if data_type.is::<Int32DataType>() {
-                    index.get_chunk_index(array, raw as i32, reverse).await
+                    index
+                        .get_chunk_index(array, raw as i32, reverse, point)
+                        .await
                 } else if data_type.is::<Int64DataType>() {
-                    index.get_chunk_index(array, raw as i64, reverse).await
+                    index
+                        .get_chunk_index(array, raw as i64, reverse, point)
+                        .await
                 } else if data_type.is::<UInt32DataType>() {
-                    index.get_chunk_index(array, raw as u32, reverse).await
+                    index
+                        .get_chunk_index(array, raw as u32, reverse, point)
+                        .await
                 } else if data_type.is::<UInt64DataType>() {
-                    index.get_chunk_index(array, raw as u64, reverse).await
+                    index
+                        .get_chunk_index(array, raw as u64, reverse, point)
+                        .await
                 } else {
                     Err(ZarrError::DataTypeError(format!(
                         "Unsupported data type: {data_type}"
                     )))
                 }
             }
-            CoordValue::F32(val) => index.get_chunk_index(array, val, reverse).await,
-            CoordValue::F64(val) => index.get_chunk_index(array, val, reverse).await,
-            CoordValue::I32(val) => index.get_chunk_index(array, val, reverse).await,
-            CoordValue::I64(val) => index.get_chunk_index(array, val, reverse).await,
-            CoordValue::U32(val) => index.get_chunk_index(array, val, reverse).await,
-            CoordValue::U64(val) => index.get_chunk_index(array, val, reverse).await,
+            CoordValue::F32(val) => index.get_chunk_index(array, val, reverse, point).await,
+            CoordValue::F64(val) => index.get_chunk_index(array, val, reverse, point).await,
+            CoordValue::I32(val) => index.get_chunk_index(array, val, reverse, point).await,
+            CoordValue::I64(val) => index.get_chunk_index(array, val, reverse, point).await,
+            CoordValue::U32(val) => index.get_chunk_index(array, val, reverse, point).await,
+            CoordValue::U64(val) => index.get_chunk_index(array, val, reverse, point).await,
         }
     }
 
@@ -994,11 +1010,7 @@ mod tests {
         let len = cells.len();
         let virtual_chunks_url = Url::parse("https://public.hub.geosphere.at/")?;
         let query_coords = QueryCoordsBuilder::new()
-            .insert_range_dt_str(
-                "time",
-                Some("2025-09-01T00:00:00Z"),
-                Some("2025-12-01T00:00:00Z"),
-            )?
+            .insert_range_dt_str("time", Some("2025-09-01"), Some("2025-12-01"))?
             .build();
         let storage = StoreTarget::new(
             bucket,
@@ -1037,7 +1049,7 @@ mod tests {
         let query_coords = QueryCoordsBuilder::new()
             .insert_range_dt_str(
                 "time",
-                Some("2024-12-01T00:00:00Z"),
+                Some("2025-01-01T00:00:00Z"),
                 Some("2025-12-01T00:00:00Z"),
             )?
             .build();
