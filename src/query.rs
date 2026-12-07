@@ -109,7 +109,7 @@ impl CoordValue {
                 }
             }
             Value::String(s) => {
-                if let Ok(dt) = s.parse::<DateTime<Utc>>() {
+                if let Ok(dt) = QueryCoordsBuilder::convert_to_dt(s) {
                     Ok(CoordValue::DateTime(dt))
                 } else {
                     Err(format!("Unrecognized coordinate string: {s}"))
@@ -298,7 +298,7 @@ impl QueryCoordsBuilder {
         self.sel
     }
 
-    /// Converts the fiven datetime string into a `chrono::DateTime<Utc>`
+    /// Converts the given datetime string into a `chrono::DateTime<Utc>`
     pub fn convert_to_dt(dt_str: &str) -> Result<DateTime<Utc>, chrono::ParseError> {
         let s = dt_str.trim();
 
